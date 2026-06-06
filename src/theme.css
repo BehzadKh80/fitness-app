@@ -1,0 +1,63 @@
+/* Deep purple-tinted background for dark scheme (not pure black) */
+[data-mantine-color-scheme="dark"] body {
+  background-color: #0d0a16;
+}
+
+/* Glow cards — subtle border + soft accent glow that intensifies on hover.
+   Applied to every Card via theme components.Card.classNames.root */
+.glow-card {
+  transition:
+    box-shadow 150ms ease,
+    border-color 150ms ease,
+    transform 150ms ease;
+}
+
+[data-mantine-color-scheme="dark"] .glow-card {
+  border-color: var(--mantine-color-dark-4);
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.02);
+}
+
+[data-mantine-color-scheme="dark"] .glow-card:hover {
+  border-color: var(--mantine-color-brand-7);
+  box-shadow: 0 0 24px -10px var(--mantine-color-brand-5);
+}
+
+[data-mantine-color-scheme="light"] .glow-card:hover {
+  box-shadow: var(--mantine-shadow-md);
+}
+
+/* Active nav link accent in the sidebar */
+.app-navlink[data-active] {
+  background-color: var(--mantine-color-brand-light);
+}
+
+/* ---- Mobile safe-area insets (Android status bar / iOS notch) ----
+   The Tauri WebView draws edge-to-edge, so the fixed header would sit under
+   the system status bar. These rules require `viewport-fit=cover` in
+   index.html. On desktop the env() values resolve to 0, so nothing changes. */
+:root {
+  --safe-top: env(safe-area-inset-top, 0px);
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+/* Grow the fixed header to cover the status bar and push its content below it. */
+.mantine-AppShell-header {
+  height: calc(var(--app-shell-header-height) + var(--safe-top)) !important;
+  padding-top: var(--safe-top);
+}
+
+/* Keep the navbar and main content aligned with the now-taller header. */
+.mantine-AppShell-navbar,
+.mantine-AppShell-main {
+  --app-shell-header-offset: calc(
+    var(--app-shell-header-height) + var(--safe-top)
+  ) !important;
+}
+
+/* Respect the bottom gesture/navigation bar. */
+.mantine-AppShell-main {
+  padding-bottom: calc(var(--app-shell-padding, 1rem) + var(--safe-bottom));
+}
+.mantine-AppShell-navbar {
+  padding-bottom: calc(var(--mantine-spacing-md) + var(--safe-bottom));
+}
