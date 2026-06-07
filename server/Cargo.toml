@@ -1,0 +1,18 @@
+[package]
+name = "fitness-server"
+version = "0.1.0"
+edition = "2021"
+description = "Standalone HTTP API for the fitness app's web (sync) mode."
+
+[[bin]]
+name = "fitness-server"
+path = "src/main.rs"
+
+[dependencies]
+axum = "0.7"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net"] }
+tower-http = { version = "0.6", features = ["cors"] }
+rusqlite = { version = "0.32", features = ["bundled"] }
+rusqlite_migration = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"

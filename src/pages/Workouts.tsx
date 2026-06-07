@@ -9,26 +9,36 @@ import {
   Group,
   Modal,
   NumberInput,
+  Popover,
   Select,
   Stack,
   Table,
   Text,
   TextInput,
+  Textarea,
+  Tooltip,
 } from "@mantine/core";
 import {
   IconBarbell,
+  IconCalculator,
   IconCheck,
   IconCopy,
+  IconNote,
   IconPlayerPlay,
   IconPlus,
+  IconRepeat,
   IconTrash,
 } from "@tabler/icons-react";
+import { notifications } from "@mantine/notifications";
+import { useQueryClient } from "@tanstack/react-query";
+import dayjs from "dayjs";
 import { useSearchParams } from "react-router";
 
 import {
   useAddSet,
   useDeleteSet,
   useDeleteWorkout,
+  useExerciseLastPerformance,
   useExercises,
   useFinishWorkout,
   useRoutines,
@@ -37,12 +47,50 @@ import {
   useWorkout,
   useWorkouts,
 } from "../api/hooks";
-import type { WorkoutSet } from "../api/types";
+import { workoutsApi } from "../api/client";
+import type { SetType, UpdateSet, WorkoutSet } from "../api/types";
 import { PageHeader } from "../components/PageHeader";
 import { EmptyState } from "../components/EmptyState";
 import { TableSkeleton } from "../components/Loaders";
 import { RestTimer } from "../components/RestTimer";
+import { PlateCalculator } from "../components/PlateCalculator";
 import { confirmDelete } from "../components/confirmDelete";
+import { useWeightUnit } from "../settings";
+
+const SET_TYPE_OPTIONS: { value: SetType; label: string }[] = [
+  { value: "normal", label: "Normal" },
+  { value: "warmup", label: "Warm-up" },
+  { value: "dropset", label: "Drop set" },
+  { value: "failure", label: "To failure" },
+];
+
+/** "Last (Jun 3): 80×8, 80×8, 80×7" hint from the previous session. */
+function LastTimeHint({
+  exerciseId,
+  workoutId,
+}: {
+  exerciseId: number;
+  workoutId: number;
+}) {
+  const { data } = useExerciseLastPerformance(exerciseId, workoutId);
+  if (!data || data.sets.length === 0) return null;
+  const summary = data.sets
+    .map((s) =>
+      s.weight != null && s.reps != null
+        ? `${s.weight}×${s.reps}`
+        : s.reps != null
+          ? `${s.reps}`
+          : s.weight != null
+            ? `${s.weight}`
+            : "–",
+    )
+    .join(", ");
+  return (
+    <Text size="xs" c="dimmed">
+      Last ({dayjs(data.date).format("MMM D")}): {summary}
+    </Text>
+  );
+}
 
 export function Workouts() {
   const [params, setParams] = useSearchParams();
@@ -66,10 +114,43 @@ function WorkoutHistory({ onOpen }: { onOpen: (id: number) => void }) {
   const { data: routines = [] } = useRoutines();
   const startWorkout = useStartWorkout();
   const deleteWorkout = useDeleteWorkout();
+  const qc = useQueryClient();
 
   const [modalOpen, setModalOpen] = useState(false);
   const [name, setName] = useState("");
   const [routineId, setRoutineId] = useState<string | null>(null);
+  const [repeating, setRepeating] = useState<number | null>(null);
+
+  /** Clone a past session's exercises and weights into a fresh workout. */
+  async function handleRepeat(w: (typeof workouts)[number]) {
+    setRepeating(w.id);
+    try {
+      const detail = await workoutsApi.get(w.id);
+      const created = await workoutsApi.start({
+        name: w.name ?? null,
+        routineId: null,
+        startedAt: new Date().toISOString(),
+      });
+      for (const s of detail.sets) {
+        await workoutsApi.addSet(created.workout.id, {
+          exercise_id: s.exercise_id,
+          set_number: s.set_number,
+          reps: s.reps,
+          weight: s.weight,
+        });
+      }
+      qc.invalidateQueries({ queryKey: ["workouts"] });
+      onOpen(created.workout.id);
+    } catch (e) {
+      notifications.show({
+        color: "red",
+        title: "Couldn't repeat workout",
+        message: String(e),
+      });
+    } finally {
+      setRepeating(null);
+    }
+  }
 
   function handleStart() {
     startWorkout.mutate(
@@ -149,6 +230,16 @@ function WorkoutHistory({ onOpen }: { onOpen: (id: number) => void }) {
                   >
                     {w.finished_at ? "View" : "Continue"}
                   </Button>
+                  <Tooltip label="Repeat as new workout" withArrow>
+                    <ActionIcon
+                      variant="subtle"
+                      loading={repeating === w.id}
+                      onClick={() => handleRepeat(w)}
+                      aria-label="Repeat workout"
+                    >
+                      <IconRepeat size={16} />
+                    </ActionIcon>
+                  </Tooltip>
                   <ActionIcon
                     variant="subtle"
                     color="red"
@@ -214,8 +305,12 @@ function ActiveWorkout({ id, onClose }: { id: number; onClose: () => void }) {
   const updateSet = useUpdateSet(id);
   const deleteSet = useDeleteSet(id);
   const finishWorkout = useFinishWorkout();
+  const unit = useWeightUnit();
 
   const [picker, setPicker] = useState<string | null>(null);
+  const [platesOpen, setPlatesOpen] = useState(false);
+  // Bumped whenever a set is checked complete, to auto-start the rest timer.
+  const [restSignal, setRestSignal] = useState(0);
 
   const grouped = useMemo(() => {
     const map = new Map<number, WorkoutSet[]>();
@@ -299,10 +394,22 @@ function ActiveWorkout({ id, onClose }: { id: number; onClose: () => void }) {
           Finished {new Date(detail.workout.finished_at!).toLocaleString()}
         </Badge>
       ) : (
-        <Group justify="flex-end">
-          <RestTimer />
+        <Group justify="flex-end" align="center">
+          <Button
+            variant="default"
+            leftSection={<IconCalculator size={16} />}
+            onClick={() => setPlatesOpen(true)}
+          >
+            Plates
+          </Button>
+          <RestTimer startSignal={restSignal} />
         </Group>
       )}
+
+      <PlateCalculator
+        opened={platesOpen}
+        onClose={() => setPlatesOpen(false)}
+      />
 
       {grouped.length === 0 && (
         <EmptyState
@@ -315,8 +422,11 @@ function ActiveWorkout({ id, onClose }: { id: number; onClose: () => void }) {
       {grouped.map(([exerciseId, sets]) => (
         <Card key={exerciseId} withBorder padding="sm">
           <Stack gap="xs">
-            <Group justify="space-between">
-              <Text fw={600}>{sets[0].exercise_name}</Text>
+            <Group justify="space-between" align="flex-start">
+              <Stack gap={0}>
+                <Text fw={600}>{sets[0].exercise_name}</Text>
+                <LastTimeHint exerciseId={exerciseId} workoutId={detail.workout.id} />
+              </Stack>
               {!finished && (
                 <Group gap="xs">
                   <Button
@@ -356,11 +466,13 @@ function ActiveWorkout({ id, onClose }: { id: number; onClose: () => void }) {
             <Table>
               <Table.Thead>
                 <Table.Tr>
-                  <Table.Th w={50}>Set</Table.Th>
+                  <Table.Th w={44}>Set</Table.Th>
+                  <Table.Th w={120}>Type</Table.Th>
                   <Table.Th>Reps</Table.Th>
-                  <Table.Th>Weight</Table.Th>
-                  <Table.Th w={60}>Done</Table.Th>
-                  <Table.Th w={40} />
+                  <Table.Th>Weight ({unit})</Table.Th>
+                  <Table.Th w={72}>RPE</Table.Th>
+                  <Table.Th w={54}>Done</Table.Th>
+                  <Table.Th w={72} />
                 </Table.Tr>
               </Table.Thead>
               <Table.Tbody>
@@ -371,6 +483,7 @@ function ActiveWorkout({ id, onClose }: { id: number; onClose: () => void }) {
                     disabled={finished}
                     onUpdate={(data) => updateSet.mutate({ id: s.id, data })}
                     onDelete={() => deleteSet.mutate(s.id)}
+                    onComplete={() => setRestSignal((n) => n + 1)}
                   />
                 ))}
               </Table.Tbody>
@@ -410,24 +523,29 @@ function SetRow({
   disabled,
   onUpdate,
   onDelete,
+  onComplete,
 }: {
   set: WorkoutSet;
   disabled: boolean;
-  onUpdate: (data: {
-    reps: number | null;
-    weight: number | null;
-    completed: boolean;
-  }) => void;
+  onUpdate: (data: UpdateSet) => void;
   onDelete: () => void;
+  onComplete?: () => void;
 }) {
   const [reps, setReps] = useState<number | "">(set.reps ?? "");
   const [weight, setWeight] = useState<number | "">(set.weight ?? "");
+  const [rpe, setRpe] = useState<number | "">(set.rpe ?? "");
+  const [setType, setSetType] = useState<string>(set.set_type || "normal");
+  const [note, setNote] = useState(set.note ?? "");
 
-  function commit(completed: boolean) {
+  function commit(completed: boolean, overrides?: Partial<UpdateSet>) {
     onUpdate({
       reps: reps === "" ? null : Number(reps),
       weight: weight === "" ? null : Number(weight),
       completed,
+      rpe: rpe === "" ? null : Number(rpe),
+      set_type: setType,
+      note: note.trim() || null,
+      ...overrides,
     });
   }
 
@@ -435,9 +553,24 @@ function SetRow({
     <Table.Tr>
       <Table.Td>{set.set_number}</Table.Td>
       <Table.Td>
+        <Select
+          size="xs"
+          w={108}
+          disabled={disabled}
+          data={SET_TYPE_OPTIONS}
+          value={setType}
+          allowDeselect={false}
+          onChange={(v) => {
+            const next = v ?? "normal";
+            setSetType(next);
+            commit(set.completed, { set_type: next });
+          }}
+        />
+      </Table.Td>
+      <Table.Td>
         <NumberInput
           size="xs"
-          w={90}
+          w={80}
           min={0}
           disabled={disabled}
           value={reps}
@@ -448,7 +581,7 @@ function SetRow({
       <Table.Td>
         <NumberInput
           size="xs"
-          w={90}
+          w={80}
           min={0}
           step={0.5}
           disabled={disabled}
@@ -458,18 +591,59 @@ function SetRow({
         />
       </Table.Td>
       <Table.Td>
-        <Checkbox
-          checked={set.completed}
+        <NumberInput
+          size="xs"
+          w={64}
+          min={1}
+          max={10}
+          step={0.5}
           disabled={disabled}
-          onChange={(e) => commit(e.currentTarget.checked)}
+          value={rpe}
+          onChange={(v) => setRpe(v === "" ? "" : Number(v))}
+          onBlur={() => commit(set.completed)}
         />
       </Table.Td>
       <Table.Td>
-        {!disabled && (
-          <ActionIcon variant="subtle" color="red" onClick={onDelete}>
-            <IconTrash size={16} />
-          </ActionIcon>
-        )}
+        <Checkbox
+          checked={set.completed}
+          disabled={disabled}
+          onChange={(e) => {
+            const checked = e.currentTarget.checked;
+            commit(checked);
+            if (checked) onComplete?.();
+          }}
+        />
+      </Table.Td>
+      <Table.Td>
+        <Group gap={2} wrap="nowrap">
+          <Popover width={240} position="left" withArrow trapFocus>
+            <Popover.Target>
+              <ActionIcon
+                variant={note ? "light" : "subtle"}
+                color={note ? "brand" : "gray"}
+                aria-label="Set note"
+              >
+                <IconNote size={16} />
+              </ActionIcon>
+            </Popover.Target>
+            <Popover.Dropdown>
+              <Textarea
+                autosize
+                minRows={2}
+                placeholder="Note for this set"
+                disabled={disabled}
+                value={note}
+                onChange={(e) => setNote(e.currentTarget.value)}
+                onBlur={() => commit(set.completed)}
+              />
+            </Popover.Dropdown>
+          </Popover>
+          {!disabled && (
+            <ActionIcon variant="subtle" color="red" onClick={onDelete}>
+              <IconTrash size={16} />
+            </ActionIcon>
+          )}
+        </Group>
       </Table.Td>
     </Table.Tr>
   );

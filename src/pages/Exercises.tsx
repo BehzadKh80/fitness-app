@@ -1,26 +1,38 @@
 import { useMemo, useState } from "react";
 import {
   ActionIcon,
+  Anchor,
   Badge,
   Button,
   Card,
+  FileButton,
   Group,
   Modal,
+  SegmentedControl,
   Select,
   Stack,
   Table,
   Text,
   TextInput,
   Textarea,
+  Tooltip,
 } from "@mantine/core";
 import { useForm } from "@mantine/form";
 import { useMediaQuery } from "@mantine/hooks";
+import { notifications } from "@mantine/notifications";
 import {
   IconBarbell,
   IconEdit,
+  IconExternalLink,
+  IconEye,
+  IconLink,
+  IconPhoto,
+  IconPlayerPlay,
   IconPlus,
   IconSearch,
   IconTrash,
+  IconUpload,
+  IconX,
 } from "@tabler/icons-react";
 
 import {
@@ -34,12 +46,27 @@ import { PageHeader } from "../components/PageHeader";
 import { EmptyState } from "../components/EmptyState";
 import { TableSkeleton } from "../components/Loaders";
 import { confirmDelete } from "../components/confirmDelete";
+import { ExerciseDetail } from "../components/ExerciseDetail";
+import {
+  MediaPreview,
+  isUploaded,
+  mediaKind,
+  readFileAsDataUrl,
+} from "../components/ExerciseMedia";
+import { openExternal } from "../platform";
+
+/** Largest file we'll inline as a data URL; bigger media should use a link. */
+const MAX_MEDIA_MB = 25;
+const MAX_MEDIA_BYTES = MAX_MEDIA_MB * 1024 * 1024;
+
+type MediaMode = "link" | "upload";
 
 interface FormValues {
   name: string;
   muscle_group: string;
   equipment: string;
   instructions: string;
+  media_url: string;
 }
 
 export function Exercises() {
@@ -52,13 +79,23 @@ export function Exercises() {
   const [muscleFilter, setMuscleFilter] = useState<string | null>(null);
   const [modalOpen, setModalOpen] = useState(false);
   const [editing, setEditing] = useState<Exercise | null>(null);
+  const [mediaMode, setMediaMode] = useState<MediaMode>("link");
+  const [uploadName, setUploadName] = useState("");
+  const [viewing, setViewing] = useState<Exercise | null>(null);
+  const [detail, setDetail] = useState<Exercise | null>(null);
 
   const isMobile = useMediaQuery("(max-width: 48em)", false, {
     getInitialValueInEffect: false,
   });
 
   const form = useForm<FormValues>({
-    initialValues: { name: "", muscle_group: "", equipment: "", instructions: "" },
+    initialValues: {
+      name: "",
+      muscle_group: "",
+      equipment: "",
+      instructions: "",
+      media_url: "",
+    },
     validate: { name: (v) => (v.trim() ? null : "Name is required") },
   });
 
@@ -83,24 +120,100 @@ export function Exercises() {
 
   function openCreate() {
     setEditing(null);
-    form.setValues({ name: "", muscle_group: "", equipment: "", instructions: "" });
+    form.setValues({
+      name: "",
+      muscle_group: "",
+      equipment: "",
+      instructions: "",
+      media_url: "",
+    });
+    setMediaMode("link");
+    setUploadName("");
     setModalOpen(true);
   }
 
   function openEdit(ex: Exercise) {
     setEditing(ex);
+    const media = ex.media_url ?? "";
     form.setValues({
       name: ex.name,
       muscle_group: ex.muscle_group ?? "",
       equipment: ex.equipment ?? "",
       instructions: ex.instructions ?? "",
+      media_url: media,
     });
+    setMediaMode(isUploaded(media) ? "upload" : "link");
+    setUploadName(isUploaded(media) ? "Uploaded file" : "");
     setModalOpen(true);
+  }
+
+  async function handleFile(file: File | null) {
+    if (!file) return;
+    if (file.size > MAX_MEDIA_BYTES) {
+      notifications.show({
+        color: "red",
+        title: "File too large",
+        message: `Please choose a file under ${MAX_MEDIA_MB} MB, or paste a link instead.`,
+      });
+      return;
+    }
+    const dataUrl = await readFileAsDataUrl(file);
+    form.setFieldValue("media_url", dataUrl);
+    setUploadName(file.name);
+  }
+
+  function clearMedia() {
+    form.setFieldValue("media_url", "");
+    setUploadName("");
+  }
+
+  /** Show inline when possible, otherwise open the link externally. */
+  function viewMedia(ex: Exercise) {
+    if (!ex.media_url) return;
+    if (mediaKind(ex.media_url)) {
+      setViewing(ex);
+    } else {
+      openExternal(ex.media_url).catch(() => setViewing(ex));
+    }
+  }
+
+  /** Open the read-only detail view; editing from there reuses the form. */
+  function openDetailEdit(ex: Exercise) {
+    setDetail(null);
+    openEdit(ex);
   }
 
   function renderActions(ex: Exercise) {
     return (
       <Group gap="xs" justify="flex-end" wrap="nowrap">
+        <Tooltip label="View details" withArrow>
+          <ActionIcon
+            variant="subtle"
+            color="gray"
+            onClick={() => setDetail(ex)}
+            aria-label="View details"
+          >
+            <IconEye size={16} />
+          </ActionIcon>
+        </Tooltip>
+        {ex.media_url && (
+          <Tooltip label="View how-to" withArrow>
+            <ActionIcon
+              variant="subtle"
+              color="brand"
+              onClick={() => viewMedia(ex)}
+              aria-label="View how-to"
+            >
+              {mediaKind(ex.media_url) === "image" ? (
+                <IconPhoto size={16} />
+              ) : mediaKind(ex.media_url) === "video" ? (
+                <IconPlayerPlay size={16} />
+              ) : (
+                <IconExternalLink size={16} />
+              )}
+            </ActionIcon>
+          </Tooltip>
+        )}
         <ActionIcon variant="subtle" onClick={() => openEdit(ex)}>
           <IconEdit size={16} />
         </ActionIcon>
@@ -126,6 +239,7 @@ export function Exercises() {
       muscle_group: values.muscle_group.trim() || null,
       equipment: values.equipment.trim() || null,
       instructions: values.instructions.trim() || null,
+      media_url: values.media_url.trim() || null,
     };
     const onSuccess = () => setModalOpen(false);
     if (editing) {
@@ -188,9 +302,18 @@ export function Exercises() {
               <Group justify="space-between" wrap="nowrap" align="flex-start">
                 <Stack gap={6} style={{ minWidth: 0 }}>
                   <Group gap="xs" wrap="nowrap">
-                    <Text fw={600} truncate>
+                    <Anchor
+                      component="button"
+                      type="button"
+                      fw={600}
+                      c="inherit"
+                      underline="hover"
+                      onClick={() => setDetail(ex)}
+                      style={{ minWidth: 0, textAlign: "left" }}
+                      truncate
+                    >
                       {ex.name}
-                    </Text>
+                    </Anchor>
                     {ex.is_custom && (
                       <Badge size="xs" variant="light">
                         custom
@@ -229,8 +352,18 @@ export function Exercises() {
             {filtered.map((ex) => (
               <Table.Tr key={ex.id}>
                 <Table.Td>
-                  <Group gap="xs">
-                    <Text truncate>{ex.name}</Text>
+                  <Group gap="xs" wrap="nowrap">
+                    <Anchor
+                      component="button"
+                      type="button"
+                      c="inherit"
+                      underline="hover"
+                      onClick={() => setDetail(ex)}
+                      style={{ minWidth: 0, textAlign: "left" }}
+                      truncate
+                    >
+                      {ex.name}
+                    </Anchor>
                     {ex.is_custom && (
                       <Badge size="xs" variant="light">
                         custom
@@ -273,6 +406,99 @@ export function Exercises() {
               minRows={2}
               {...form.getInputProps("instructions")}
             />
+
+            <Stack gap={6}>
+              <Text size="sm" fw={500}>
+                How-to guide
+              </Text>
+              <Text size="xs" c="dimmed">
+                Add a link or upload an image/video showing how to perform this
+                movement.
+              </Text>
+              <SegmentedControl
+                value={mediaMode}
+                onChange={(v) => setMediaMode(v as MediaMode)}
+                data={[
+                  {
+                    value: "link",
+                    label: (
+                      <Group gap={6} justify="center" wrap="nowrap">
+                        <IconLink size={14} />
+                        <span>Link</span>
+                      </Group>
+                    ),
+                  },
+                  {
+                    value: "upload",
+                    label: (
+                      <Group gap={6} justify="center" wrap="nowrap">
+                        <IconUpload size={14} />
+                        <span>Upload</span>
+                      </Group>
+                    ),
+                  },
+                ]}
+              />
+
+              {mediaMode === "link" ? (
+                <TextInput
+                  placeholder="https://youtube.com/watch?v=…"
+                  leftSection={<IconLink size={16} />}
+                  value={
+                    isUploaded(form.values.media_url)
+                      ? ""
+                      : form.values.media_url
+                  }
+                  onChange={(e) => {
+                    form.setFieldValue("media_url", e.currentTarget.value);
+                    setUploadName("");
+                  }}
+                />
+              ) : (
+                <Group gap="sm" wrap="nowrap">
+                  <FileButton accept="image/*,video/*" onChange={handleFile}>
+                    {(props) => (
+                      <Button
+                        {...props}
+                        variant="default"
+                        leftSection={<IconUpload size={16} />}
+                      >
+                        {uploadName ? "Replace file" : "Choose file"}
+                      </Button>
+                    )}
+                  </FileButton>
+                  {uploadName && (
+                    <Text size="sm" c="dimmed" truncate style={{ maxWidth: 180 }}>
+                      {uploadName}
+                    </Text>
+                  )}
+                  <Text size="xs" c="dimmed">
+                    Max {MAX_MEDIA_MB} MB
+                  </Text>
+                </Group>
+              )}
+
+              {form.values.media_url && (
+                <Card withBorder padding="xs" radius="md">
+                  <Group justify="space-between" wrap="nowrap" mb={6}>
+                    <Text size="xs" c="dimmed">
+                      Preview
+                    </Text>
+                    <ActionIcon
+                      variant="subtle"
+                      color="red"
+                      size="sm"
+                      onClick={clearMedia}
+                      aria-label="Remove media"
+                    >
+                      <IconX size={14} />
+                    </ActionIcon>
+                  </Group>
+                  <MediaPreview url={form.values.media_url} />
+                </Card>
+              )}
+            </Stack>
+
             <Group justify="flex-end">
               <Button variant="default" onClick={() => setModalOpen(false)}>
                 Cancel
@@ -287,6 +513,22 @@ export function Exercises() {
           </Stack>
         </form>
       </Modal>
+
+      <Modal
+        opened={!!viewing}
+        onClose={() => setViewing(null)}
+        title={viewing ? `${viewing.name} — how to` : ""}
+        size="lg"
+        centered
+      >
+        {viewing?.media_url && <MediaPreview url={viewing.media_url} large />}
+      </Modal>
+
+      <ExerciseDetail
+        exercise={detail}
+        onClose={() => setDetail(null)}
+        onEdit={openDetailEdit}
+      />
     </Stack>
   );
 }

@@ -13,11 +13,12 @@ fn row_to_exercise(row: &rusqlite::Row) -> rusqlite::Result<Exercise> {
         instructions: row.get(4)?,
         is_custom: row.get::<_, i64>(5)? != 0,
         created_at: row.get(6)?,
+        media_url: row.get(7)?,
     })
 }
 
 const SELECT: &str =
-    "SELECT id, name, muscle_group, equipment, instructions, is_custom, created_at FROM exercises";
+    "SELECT id, name, muscle_group, equipment, instructions, is_custom, created_at, media_url FROM exercises";
 
 #[tauri::command]
 pub fn list_exercises(state: State<AppDb>) -> Result<Vec<Exercise>, String> {
@@ -43,9 +44,15 @@ pub fn get_exercise(state: State<AppDb>, id: i64) -> Result<Exercise, String> {
 pub fn create_exercise(state: State<AppDb>, data: NewExercise) -> Result<Exercise, String> {
     let conn = state.0.lock().unwrap();
     conn.execute(
-        "INSERT INTO exercises (name, muscle_group, equipment, instructions, is_custom)
-         VALUES (?1, ?2, ?3, ?4, 1)",
-        params![data.name, data.muscle_group, data.equipment, data.instructions],
+        "INSERT INTO exercises (name, muscle_group, equipment, instructions, media_url, is_custom)
+         VALUES (?1, ?2, ?3, ?4, ?5, 1)",
+        params![
+            data.name,
+            data.muscle_group,
+            data.equipment,
+            data.instructions,
+            data.media_url
+        ],
     )
     .map_err(|e| e.to_string())?;
     let id = conn.last_insert_rowid();
@@ -61,9 +68,17 @@ pub fn update_exercise(
 ) -> Result<Exercise, String> {
     let conn = state.0.lock().unwrap();
     conn.execute(
-        "UPDATE exercises SET name = ?1, muscle_group = ?2, equipment = ?3, instructions = ?4
-         WHERE id = ?5",
-        params![data.name, data.muscle_group, data.equipment, data.instructions, id],
+        "UPDATE exercises
+         SET name = ?1, muscle_group = ?2, equipment = ?3, instructions = ?4, media_url = ?5
+         WHERE id = ?6",
+        params![
+            data.name,
+            data.muscle_group,
+            data.equipment,
+            data.instructions,
+            data.media_url,
+            id
+        ],
     )
     .map_err(|e| e.to_string())?;
     conn.query_row(&format!("{SELECT} WHERE id = ?1"), params![id], row_to_exercise)

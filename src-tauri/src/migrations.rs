@@ -2,7 +2,8 @@ use rusqlite_migration::{Migrations, M};
 
 /// All schema migrations, applied in order via the SQLite `user_version` pragma.
 pub fn migrations() -> Migrations<'static> {
-    Migrations::new(vec![M::up(
+    Migrations::new(vec![
+        M::up(
         r#"
         CREATE TABLE exercises (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -61,5 +62,23 @@ pub fn migrations() -> Migrations<'static> {
         CREATE INDEX idx_workout_sets_workout ON workout_sets(workout_id);
         CREATE INDEX idx_workout_sets_exercise ON workout_sets(exercise_id);
         "#,
-    )])
+        ),
+        // A how-to demonstration for the exercise: either an external link or an
+        // uploaded file stored inline as a `data:` URL.
+        M::up("ALTER TABLE exercises ADD COLUMN media_url TEXT;"),
+        // Richer per-set logging and body measurements.
+        M::up(
+            r#"
+            ALTER TABLE workout_sets ADD COLUMN rpe REAL;
+            ALTER TABLE workout_sets ADD COLUMN set_type TEXT NOT NULL DEFAULT 'normal';
+            ALTER TABLE workout_sets ADD COLUMN note TEXT;
+
+            ALTER TABLE body_metrics ADD COLUMN waist REAL;
+            ALTER TABLE body_metrics ADD COLUMN hips REAL;
+            ALTER TABLE body_metrics ADD COLUMN chest REAL;
+            ALTER TABLE body_metrics ADD COLUMN arm REAL;
+            ALTER TABLE body_metrics ADD COLUMN thigh REAL;
+            "#,
+        ),
+    ])
 }

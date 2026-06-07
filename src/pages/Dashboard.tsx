@@ -1,15 +1,17 @@
-import { useMemo } from "react";
+import { useEffect, useMemo } from "react";
 import {
   Badge,
   Button,
   Card,
   Group,
+  RingProgress,
   SimpleGrid,
   Stack,
   Text,
   Title,
 } from "@mantine/core";
 import { LineChart } from "@mantine/charts";
+import { notifications } from "@mantine/notifications";
 import {
   IconBarbell,
   IconChartLine,
@@ -22,10 +24,14 @@ import { useNavigate } from "react-router";
 import { useBodyMetrics, useWorkouts } from "../api/hooks";
 import { PageHeader } from "../components/PageHeader";
 import { StatCard } from "../components/StatCard";
+import { TrainingActivity } from "../components/TrainingActivity";
+import { formatWeight, useSettings, useWeightUnit } from "../settings";
 
 export function Dashboard() {
-  const { data: workouts = [] } = useWorkouts();
+  const { data: workouts = [], isSuccess: workoutsLoaded } = useWorkouts();
   const { data: metrics = [] } = useBodyMetrics();
+  const unit = useWeightUnit();
+  const { settings } = useSettings();
   const navigate = useNavigate();
 
   const latestWeight = useMemo(
@@ -34,6 +40,51 @@ export function Dashboard() {
   );
 
   const recent = workouts.slice(0, 5);
+
+  // Weekly workout-goal progress.
+  const startOfWeek = dayjs().startOf("week");
+  const thisWeek = workouts.filter((w) =>
+    dayjs(w.started_at).isAfter(startOfWeek),
+  ).length;
+  const weeklyGoal = settings.weeklyWorkoutGoal;
+  const weeklyPct =
+    weeklyGoal > 0 ? Math.min(100, (thisWeek / weeklyGoal) * 100) : 0;
+  const weeklyRemaining = Math.max(0, weeklyGoal - thisWeek);
+
+  // Target body-weight progress.
+  const targetWeight = settings.targetWeight;
+  const weightDelta =
+    targetWeight > 0 && latestWeight != null
+      ? latestWeight - targetWeight
+      : null;
+
+  // In-app reminder: once a day, nudge if behind the weekly goal and not trained today.
+  useEffect(() => {
+    if (!settings.workoutReminders || !workoutsLoaded) return;
+    const today = dayjs().format("YYYY-MM-DD");
+    if (localStorage.getItem("reminder-shown") === today) return;
+    const trainedToday = workouts.some((w) =>
+      dayjs(w.started_at).isSame(dayjs(), "day"),
+    );
+    if (trainedToday) return;
+    if (weeklyGoal > 0 && thisWeek >= weeklyGoal) return;
+    localStorage.setItem("reminder-shown", today);
+    notifications.show({
+      color: "brand",
+      title: "Time to train? 💪",
+      message:
+        weeklyGoal > 0
+          ? `You're ${weeklyRemaining} workout${weeklyRemaining === 1 ? "" : "s"} from your weekly goal.`
+          : "Log a workout to keep your streak going.",
+    });
+  }, [
+    settings.workoutReminders,
+    workoutsLoaded,
+    workouts,
+    weeklyGoal,
+    thisWeek,
+    weeklyRemaining,
+  ]);
 
   const weightData = useMemo(
     () =>
@@ -56,8 +107,8 @@ export function Dashboard() {
         <StatCard
           icon={IconScale}
           label="Latest body weight"
-          value={latestWeight != null ? String(latestWeight) : "—"}
-          color="violet"
+          value={formatWeight(latestWeight, unit)}
+          color="teal"
         />
         <StatCard
           icon={IconListNumbers}
@@ -81,6 +132,62 @@ export function Dashboard() {
           Log metric
         </Button>
       </Group>
+
+      <SimpleGrid cols={{ base: 1, lg: 2 }} spacing="lg">
+        <TrainingActivity workouts={workouts} />
+
+        <Card padding="md">
+          <Stack>
+            <Title order={4}>Goals</Title>
+            <Group wrap="nowrap" align="center">
+              <RingProgress
+                size={120}
+                thickness={12}
+                roundCaps
+                sections={[{ value: weeklyPct, color: "brand" }]}
+                label={
+                  <Stack gap={0} align="center">
+                    <Text fw={700} size="lg" lh={1}>
+                      {thisWeek}/{weeklyGoal || "—"}
+                    </Text>
+                    <Text size="xs" c="dimmed">
+                      this week
+                    </Text>
+                  </Stack>
+                }
+              />
+              <Stack gap={6} style={{ flex: 1, minWidth: 0 }}>
+                {weeklyGoal > 0 ? (
+                  <Text size="sm">
+                    {weeklyRemaining > 0
+                      ? `${weeklyRemaining} workout${weeklyRemaining === 1 ? "" : "s"} to hit your weekly goal.`
+                      : "Weekly goal met — nice work! 🎉"}
+                  </Text>
+                ) : (
+                  <Text size="sm" c="dimmed">
+                    Set a weekly workout goal in Settings.
+                  </Text>
+                )}
+
+                {targetWeight > 0 ? (
+                  weightDelta != null ? (
+                    <Text size="sm">
+                      Body weight {formatWeight(latestWeight, unit)} ·{" "}
+                      {Math.abs(weightDelta) < 0.05
+                        ? "at your target 🎯"
+                        : `${Math.abs(weightDelta).toFixed(1)} ${unit} ${weightDelta > 0 ? "above" : "below"} target (${targetWeight} ${unit})`}
+                    </Text>
+                  ) : (
+                    <Text size="sm" c="dimmed">
+                      Log body weight to track your {targetWeight} {unit} target.
+                    </Text>
+                  )
+                ) : null}
+              </Stack>
+            </Group>
+          </Stack>
+        </Card>
+      </SimpleGrid>
 
       <SimpleGrid cols={{ base: 1, lg: 2 }} spacing="lg">
         <Card padding="md">

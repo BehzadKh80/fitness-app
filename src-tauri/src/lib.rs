@@ -41,6 +41,11 @@ pub fn run() {
             commands::metrics::add_body_metric,
             commands::metrics::delete_body_metric,
             commands::metrics::exercise_progress,
+            commands::metrics::exercise_records,
+            commands::metrics::exercise_last_performance,
+            commands::metrics::muscle_volume,
+            commands::backup::export_data,
+            commands::backup::import_data,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

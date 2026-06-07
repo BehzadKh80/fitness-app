@@ -5,7 +5,13 @@ import {
 } from "@tanstack/react-query";
 import { notifications } from "@mantine/notifications";
 
-import { exercisesApi, metricsApi, routinesApi, workoutsApi } from "./client";
+import {
+  backupApi,
+  exercisesApi,
+  metricsApi,
+  routinesApi,
+  workoutsApi,
+} from "./client";
 import type {
   NewBodyMetric,
   NewExercise,
@@ -22,6 +28,10 @@ const keys = {
   workout: (id: number) => ["workouts", id] as const,
   metrics: ["metrics"] as const,
   progress: (id: number) => ["progress", id] as const,
+  records: (id: number) => ["records", id] as const,
+  lastPerf: (id: number, before: number | null) =>
+    ["last-perf", id, before] as const,
+  muscleVolume: (days: number) => ["muscle-volume", days] as const,
 };
 
 function toastError(e: unknown) {
@@ -250,5 +260,45 @@ export function useExerciseProgress(exerciseId: number | null) {
     queryKey: keys.progress(exerciseId ?? -1),
     queryFn: () => metricsApi.exerciseProgress(exerciseId as number),
     enabled: exerciseId != null,
+  });
+}
+
+export function useExerciseRecords(exerciseId: number | null) {
+  return useQuery({
+    queryKey: keys.records(exerciseId ?? -1),
+    queryFn: () => metricsApi.exerciseRecords(exerciseId as number),
+    enabled: exerciseId != null,
+  });
+}
+
+export function useExerciseLastPerformance(
+  exerciseId: number | null,
+  beforeWorkoutId: number | null,
+) {
+  return useQuery({
+    queryKey: keys.lastPerf(exerciseId ?? -1, beforeWorkoutId),
+    queryFn: () =>
+      metricsApi.exerciseLastPerformance(exerciseId as number, beforeWorkoutId),
+    enabled: exerciseId != null,
+  });
+}
+
+export function useMuscleVolume(days: number) {
+  return useQuery({
+    queryKey: keys.muscleVolume(days),
+    queryFn: () => metricsApi.muscleVolume(days),
+  });
+}
+
+// ---------- Backup ----------
+export function useImportData() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (payload: unknown) => backupApi.import(payload),
+    onSuccess: () => {
+      qc.invalidateQueries();
+      toastSuccess("Data imported");
+    },
+    onError: toastError,
   });
 }

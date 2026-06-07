@@ -1,6 +1,11 @@
 /* Deep purple-tinted background for dark scheme (not pure black) */
 [data-mantine-color-scheme="dark"] body {
-  background-color: #0d0a16;
+  background-color: #0a0f1a;
+}
+
+/* Light blue-gray page background for light scheme (brighter, soft tint) */
+[data-mantine-color-scheme="light"] body {
+  background-color: #edf1f6;
 }
 
 /* Glow cards — subtle border + soft accent glow that intensifies on hover.
